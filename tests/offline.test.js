@@ -26,7 +26,11 @@ test("packaged service worker pretranslates a README without a native translatio
   await page.evaluate(() => test.click("stop"));
   assert.equal(await page.locator("main").innerHTML(), before);
   assert.equal(await page.evaluate(() => test.calls.length), 5);
+});
 
+test("the separate multilingual build loads all additional models", { timeout: 60000 }, async t => {
+  const { page, close } = await browserWithModels(resolve(__dirname, "../dist/multilingual"), "<main></main>");
+  t.after(close);
   for (const [code, sample] of Object.entries({
     zh: "请修复这个问题。", "zh-Hant": "請修復這個問題。", ko: "이 문제를 해결하십시오.",
     es: "Hola, mundo.", fr: "Merci beaucoup.", de: "Guten Morgen.", pt: "Muito obrigado!",

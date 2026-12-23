@@ -7,6 +7,7 @@ const manifest = require("../extension/manifest.json");
 const installDoubles = require("./harness");
 
 const extension = join(__dirname, "../extension");
+const multilingual = join(__dirname, "../dist/multilingual");
 let browser;
 
 before(async () => {
@@ -16,7 +17,7 @@ before(async () => {
 });
 after(() => browser?.close());
 
-async function load(t, html, options = {}) {
+async function load(t, html, options = {}, root = extension) {
   const page = await browser.newPage();
   page.setDefaultTimeout(4000);
   const errors = [];
@@ -28,10 +29,10 @@ async function load(t, html, options = {}) {
   await page.route("**/*", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html }));
   await page.goto("https://github.com/fixture/repo");
   await page.evaluate(installDoubles, options);
-  await page.addScriptTag({ path: join(extension, "background.js") });
+  await page.addScriptTag({ path: join(root, "background.js") });
   await page.evaluate(() => chrome.runtime.onInstalled.fire());
   for (const file of manifest.content_scripts[0].js) {
-    await page.addScriptTag({ path: join(extension, file) });
+    await page.addScriptTag({ path: join(root, file) });
   }
   return page;
 }
@@ -383,7 +384,7 @@ test("excluded repo stays untouched across history changes and cache entries are
 test("changing the source language selects the requested model and leaves Japanese text alone", async t => {
   const page = await load(t, `
     <div class="comment-body"><p>修复错误</p><p>오류 수정</p><p>問題を修正</p></div>
-  `, { prefs: { japanese: true, source: "zh", cache: "off" } });
+  `, { prefs: { japanese: true, source: "zh", cache: "off" } }, multilingual);
   await page.waitForFunction(() => test.badge === "✓");
   assert.deepEqual(await page.evaluate(() => test.pair), ["zh", "ja"]);
   await page.evaluate(() => chrome.storage.local.set({ source: "ko" }));
@@ -395,10 +396,10 @@ test("changing the source language selects the requested model and leaves Japane
 });
 
 test("popup wires repository exclusion, pause, display and translation options", async t => {
-  const html = readFileSync(join(extension, manifest.action.default_popup), "utf8");
+  const html = readFileSync(join(multilingual, manifest.action.default_popup), "utf8");
   const body = html.match(/<body>([\s\S]*)<\/body>/)[1];
-  const page = await load(t, body + '<p itemprop="description">About this project</p>');
-  await page.addScriptTag({ path: join(extension, "popup.js") });
+  const page = await load(t, body + '<p itemprop="description">About this project</p>', {}, multilingual);
+  await page.addScriptTag({ path: join(multilingual, "popup.js") });
   await page.waitForFunction(() => document.querySelector("#repo").textContent === "fixture/repo");
   await page.locator("#repo-enabled").click();
   await page.waitForFunction(() => test.send("status").state === "excluded");

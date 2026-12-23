@@ -2,13 +2,14 @@
 // never downloads code or models, and its service worker can only fetch from self.
 import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const englishOnly = process.argv.includes("--english");
-const output = englishOnly ? "dist/english" : "extension";
-if (englishOnly) {
-  await cp("extension", output, { recursive: true, filter: path => path !== join("extension", "vendor") });
-}
+// The checked-in extension is the installable English edition. Rebuild both
+// variants independently, without overwriting or relying on the shipped files.
+const output = join("dist", englishOnly ? "english" : "multilingual");
+const shippedVendor = resolve("extension", "vendor");
+await cp("extension", output, { recursive: true, filter: path => resolve(path) !== shippedVendor });
 const vendor = join(output, "vendor");
 await mkdir(vendor, { recursive: true });
 

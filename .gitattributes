@@ -1,0 +1,2 @@
+# Preserve the exact upstream bytes for the packaged engine and model.
+extension/vendor/** -text -whitespace linguist-vendored
