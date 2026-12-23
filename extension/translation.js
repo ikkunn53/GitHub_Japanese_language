@@ -32,7 +32,7 @@ function createSession(settings, repo, display, notify) {
   const rules = createTextRules(settings);
   const sourceLanguage = settings.source;
   const policy = settings.cache;
-  const scope = ["bergamot-1", repo || location.pathname, sourceLanguage, settings.terms];
+  const scope = ["bergamot-2", repo || location.pathname, sourceLanguage, settings.terms];
   const groups = new Map();
   const pending = new Set();
   const controller = new AbortController();
@@ -127,7 +127,7 @@ function createSession(settings, repo, display, notify) {
     readmeDisabled = !settings.readme && readmes.length > 0;
     for (const [node, block] of collectTargets(settings, readmes)) {
       const old = display.record(node);
-      const original = old?.displayed === node.data ? old.original : node.data;
+      const original = old?.displayed === node.nodeValue ? old.original : node.nodeValue;
       const source = original.trim();
       if (!rules.eligible(source)) continue;
       if (!groups.has(source)) {
@@ -136,7 +136,7 @@ function createSession(settings, repo, display, notify) {
         fresh.push(group);
       }
       const group = groups.get(source);
-      const record = { node, block, original, displayed: node.data };
+      const record = { node, block, original, displayed: node.nodeValue };
       if (group.result) record.translation = original.replace(source, () => group.result);
       group.records.push(record);
       next.set(node, record);

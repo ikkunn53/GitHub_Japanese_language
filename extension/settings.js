@@ -1,13 +1,17 @@
+const shortcutDefaults = { tapKey: "Alt", holdKey: "Alt", holdDelay: 350 };
+
 // Keep the original display flags compatible with preferences saved by v1.0.
 const defaults = {
+  ...shortcutDefaults,
   japanese: false,
   bilingual: false,
+  page: true,
   about: true,
   titles: true,
   comments: true,
   readme: true,
-  releases: false,
-  commits: false,
+  releases: true,
+  commits: true,
   paused: false,
   disabledRepos: [],
   source: "en",

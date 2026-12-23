@@ -38,7 +38,7 @@ async function load(t, html, options = {}, root = extension) {
 }
 
 test("only GitHub pages get the context menu entries", async (t) => {
-  const page = await load(t, "<p>Not a translation target</p>");
+  const page = await load(t, "<pre>Not a translation target</pre>");
   assert.deepEqual(manifest.content_scripts[0].matches, ["https://github.com/*"]);
   assert.deepEqual(await page.evaluate(() => test.menus.map(m => [m.id, m.documentUrlPatterns])), [
     ["start", ["https://github.com/*"]], ["stop", ["https://github.com/*"]],
@@ -81,7 +81,7 @@ test("prepares each unique source before Start and switches both ways without ne
   assert.equal(await page.evaluate(() => test.calls.length), 8);
 });
 
-test("leaves UI, unrelated markdown, code, Japanese, references, editors and links intact", async (t) => {
+test("turning off whole-page coverage leaves UI and unrelated markdown intact", async (t) => {
   const page = await load(t, `
     <nav>Pull requests</nav><article class="markdown-body">Welcome to this repo</article>
     <div class="comment-body">
@@ -91,10 +91,95 @@ test("leaves UI, unrelated markdown, code, Japanese, references, editors and lin
       <kbd>Enter</kbd><span translate="no">Do not touch</span>
       <div contenteditable="true">Still editing</div><button>Send</button>
       <textarea>Pending review</textarea>
-    </div>`, { prefs: { japanese: true } });
+    </div>`, { prefs: { japanese: true, page: false } });
   await page.waitForFunction(() => test.send("status").done === 1);
-  assert.deepEqual(await page.evaluate(() => test.calls), ["Thanks", "for"]);
-  assert.equal(await page.locator("p").first().textContent(), "訳：Thanks @alice 訳：for #123 user.name");
+  assert.deepEqual(await page.evaluate(() => test.calls), ["Thanks {1} for {3}"]);
+  assert.equal(await page.locator("p").first().textContent(), "訳：Thanks @alice for #123 user.name");
+});
+
+test("whole-page mode prepares navigation, dialogs and general text but preserves technical terms and identities", async t => {
+  const page = await load(t, `
+    <header><nav><a href="/settings/profile">Settings</a><button>Notifications</button>
+      <a href="/org/repo/issues">Issues</a><a href="/org/repo/pulls">Pull requests</a></nav></header>
+    <main>
+      <p>Open a new Issue or review a Pull Request from @alice.</p>
+      <p>Try GitHub Actions before you merge the PR.</p>
+      <p>Check the branch and commit #73 in org/repo.</p>
+      <div id="protected"><a href="/alice">alice</a><a href="/org/repo">repo</a>
+        <a href="/org/repo/tree/main/assets">assets</a><code>save changes</code>
+        <span class="RefSelectorText__abc">main</span><div class="blob-code">return value</div>
+        <div class="monaco-editor">Editor contents</div><input value="Secret name">
+        <textarea>Draft message</textarea><div contenteditable>Unsent words</div>
+        <span class="prc-Token-IssueLabel-abc">bug</span><span>GitHub</span>
+      </div>
+      <div class="comment-body">Visible comment</div>
+    </main><footer>Contact support</footer>`);
+  await page.waitForFunction(() => test.badge === "✓");
+  const original = await page.locator("body").innerHTML();
+  const protectedText = await page.locator("#protected").innerHTML();
+  assert.equal(await page.evaluate(() => test.calls.length), 7);
+  await page.keyboard.press("Alt");
+  assert.equal(await page.locator("nav button").innerText(), "訳：Notifications");
+  assert.equal(await page.locator("footer").innerText(), "訳：Contact support");
+  assert.equal(await page.locator("#protected").innerHTML(), protectedText);
+  assert.deepEqual(await page.locator("nav a").allTextContents(), ["訳：Settings", "Issues", "Pull requests"]);
+  assert.deepEqual(await page.locator("p").allTextContents(), [
+    "訳：Open a new Issue or review a Pull Request from @alice.",
+    "訳：Try GitHub Actions before you merge the PR.",
+    "訳：Check the branch and commit #73 in org/repo.",
+  ]);
+  assert.ok(!/Issue|Pull Request|GitHub|branch|PR|commit|@alice|#73|org\/repo|Secret/.test(
+    await page.evaluate(() => test.calls.join(" "))));
+  await page.keyboard.press("Alt");
+  assert.equal(await page.locator("body").innerHTML(), original);
+  await page.evaluate(() => {
+    test.click("start");
+    document.body.insertAdjacentHTML("beforeend", "<dialog open><button>Save changes</button></dialog>");
+  });
+  await page.waitForFunction(() => document.querySelector("dialog button").textContent === "訳：Save changes");
+  await page.evaluate(() => { document.querySelector("dialog button").firstChild.data = "Cancel"; });
+  await page.waitForFunction(() => document.querySelector("dialog button").textContent === "訳：Cancel");
+  await page.evaluate(() => chrome.storage.local.set({ page: false }));
+  await page.waitForFunction(() => document.querySelector("dialog button").textContent === "Cancel");
+  assert.equal(await page.locator(".comment-body").innerText(), "訳：Visible comment");
+});
+
+test("search hints and button tooltips switch without reading or overwriting drafts", async t => {
+  const page = await load(t, `
+    <input placeholder="Search" value="Private query">
+    <textarea placeholder="Write a reply">Private draft</textarea>
+    <button title="Save changes">Save</button>
+    <div translate="no"><input placeholder="Excluded"></div>`);
+  const input = page.locator("input").first();
+  await page.waitForFunction(() => test.badge === "✓");
+  await page.keyboard.press("Alt");
+  assert.equal(await input.getAttribute("placeholder"), "訳：Search");
+  assert.equal(await page.locator("button").getAttribute("title"), "訳：Save changes");
+  assert.equal(await page.locator("textarea").getAttribute("placeholder"), "訳：Write a reply");
+  assert.equal(await input.inputValue(), "Private query");
+  assert.equal(await page.locator("textarea").inputValue(), "Private draft");
+  await page.evaluate(() => { document.querySelector("input").placeholder = "Find files"; });
+  await page.waitForFunction(() => document.querySelector("input").placeholder === "訳：Find files");
+  await page.evaluate(() => test.click("bilingual"));
+  assert.equal(await input.getAttribute("placeholder"), "Find files / 訳：Find files");
+  await page.evaluate(() => test.click("stop"));
+  assert.equal(await input.getAttribute("placeholder"), "Find files");
+  assert.equal(await page.locator("button").getAttribute("title"), "Save changes");
+  assert.deepEqual(await page.evaluate(() => test.calls), ["Search", "Write a reply", "Save changes", "Save", "Find files"]);
+});
+
+test("local terms are restored once even if the translator reorders or drops markers", async t => {
+  const page = await load(t, "<main></main>", { prefs: { japanese: true } });
+  await page.evaluate(() => {
+    test.translate = async text => {
+      if (text === "From {1} to {3}") return "{3} に {1} から移動";
+      if (text === "Check {1} and {3}") return "壊れた {1} {1}";
+      return "訳：" + text;
+    };
+    document.querySelector("main").innerHTML = "<p>From Issue to PR</p><p>Check Issue and PR</p>";
+  });
+  await page.waitForFunction(() => test.badge === "✓");
+  assert.deepEqual(await page.locator("p").allTextContents(), ["PR に Issue から移動", "訳：Check Issue 訳：and PR"]);
 });
 
 test("new comments prepare while stopped, obsolete results and off-scope nodes are ignored", async (t) => {
@@ -143,7 +228,7 @@ test("README headings, prose and tables prepare by default without the browser T
         <table><tr><th>Requirement</th><td>Free storage</td></tr></table>
         <pre>example code</pre>
       </article>
-    </main>`);
+    </main>`, { prefs: { page: false } });
   await page.waitForFunction(() => test.badge === "✓");
   assert.equal(await page.evaluate(() => typeof Translator), "undefined");
   assert.equal(await page.evaluate(() => test.calls.length), 5);
@@ -161,7 +246,7 @@ test("README headings, prose and tables prepare by default without the browser T
 });
 
 test("a late README preview can be translated without translating other markdown files", async t => {
-  const page = await load(t, "<main><article>Quick start</article></main>", { prefs: { japanese: true } });
+  const page = await load(t, "<main><article>Quick start</article></main>", { prefs: { japanese: true, page: false } });
   await page.evaluate(() => {
     history.pushState({}, "", "/fixture/repo/blob/main/docs/README.md");
     document.querySelector("article").classList.add("markdown-body");
@@ -202,7 +287,7 @@ test("a failed job keeps the original, continues with other jobs and can retry s
 });
 
 test("Turbo caches originals and comments keep warming after a full body swap", async (t) => {
-  const page = await load(t, '<div data-testid="issue-title">First issue</div>', { prefs: { japanese: true } });
+  const page = await load(t, '<div data-testid="issue-title">First issue</div>', { prefs: { japanese: true, page: false } });
   await page.waitForFunction(() => test.send("status").done === 1);
   const cached = await page.evaluate(() => {
     document.dispatchEvent(new Event("turbo:before-cache"));
@@ -219,13 +304,13 @@ test("Turbo caches originals and comments keep warming after a full body swap", 
   await page.waitForFunction(() => document.querySelector("div").textContent === "訳：Discussion reply");
   await page.evaluate(() => document.querySelector("div").removeAttribute("data-testid"));
   await page.waitForFunction(() => document.querySelector("div").textContent === "Discussion reply");
-  assert.deepEqual(await page.evaluate(() => test.calls), ["First issue", "Discussion reply"]);
+  assert.deepEqual(await page.evaluate(() => test.calls), ["First {1}", "Discussion reply"]);
 });
 
 test("popup shows readiness, switches prepared text and saves scope preferences", async (t) => {
   const html = readFileSync(join(extension, manifest.action.default_popup), "utf8");
   const body = html.match(/<body>([\s\S]*)<\/body>/)[1];
-  const page = await load(t, body + '<p itemprop="description">About this project</p>');
+  const page = await load(t, body + '<p itemprop="description">About this project</p>', { prefs: { page: false } });
   await page.addScriptTag({ path: join(extension, "popup.js") });
   await page.waitForFunction(() => document.querySelector("#state").textContent === "切り替え準備完了");
   await page.locator("#japanese").click();
@@ -234,10 +319,10 @@ test("popup shows readiness, switches prepared text and saves scope preferences"
   await page.locator("[name=about]").click();
   await page.waitForFunction(() => test.send("status").total === 0);
   assert.equal(await about.innerText(), "About this project");
-  assert.deepEqual(await page.evaluate(() => test.prefs), { japanese: true, about: false });
+  assert.deepEqual(await page.evaluate(() => test.prefs), { japanese: true, about: false, page: false });
 });
 
-test("Alt temporarily shows one original, Alt+J switches and skips editors", async t => {
+test("tap Alt toggles the whole page, holding previews only the hovered block in either direction", async t => {
   const page = await load(t, '<div class="comment-body"><p>First reply</p><p>Second reply</p></div><textarea></textarea>', {
     prefs: { japanese: true },
   });
@@ -245,18 +330,121 @@ test("Alt temporarily shows one original, Alt+J switches and skips editors", asy
   const paragraphs = page.locator("p");
   await paragraphs.first().hover();
   await page.keyboard.down("Alt");
+  assert.equal(await paragraphs.first().textContent(), "訳：First reply");
+  await page.waitForFunction(() => document.querySelector("p").innerText === "First reply");
   assert.deepEqual(await paragraphs.allTextContents(), ["First reply", "訳：Second reply"]);
   await paragraphs.last().hover();
   assert.deepEqual(await paragraphs.allTextContents(), ["訳：First reply", "Second reply"]);
   await page.keyboard.up("Alt");
   assert.equal(await paragraphs.last().textContent(), "訳：Second reply");
-  await page.keyboard.press("Alt+j");
+  await page.keyboard.press("Alt");
   assert.deepEqual(await paragraphs.allTextContents(), ["First reply", "Second reply"]);
-  await page.keyboard.press("Alt+j");
+  await page.keyboard.down("Alt");
+  await page.waitForFunction(() => document.querySelectorAll("p")[1].innerText === "訳：Second reply");
+  assert.deepEqual(await paragraphs.allTextContents(), ["First reply", "訳：Second reply"]);
+  await page.keyboard.up("Alt");
+  assert.deepEqual(await paragraphs.allTextContents(), ["First reply", "Second reply"]);
+  await page.keyboard.press("Alt");
   await page.locator("textarea").focus();
-  await page.keyboard.press("Alt+j");
+  await page.keyboard.press("Alt");
   assert.equal(await paragraphs.first().textContent(), "訳：First reply");
   assert.equal(await page.evaluate(() => test.calls.length), 2);
+});
+
+test("combos, Alt-click, focus loss and IME input never count as a tap", async t => {
+  const page = await load(t, '<p>Ready</p><input><div contenteditable>Editor</div>', {
+    prefs: { japanese: true, holdDelay: 200 },
+  });
+  const text = page.locator("p");
+  await page.waitForFunction(() => test.badge === "✓");
+  await text.hover();
+  await page.keyboard.press("Alt+j");
+  await page.keyboard.press("Shift+Alt");
+  await page.keyboard.press("Control+Alt");
+  await page.keyboard.down("Alt");
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  assert.equal(await text.textContent(), "訳：Ready");
+  await page.keyboard.down("Alt");
+  await page.keyboard.down("Alt");
+  await page.waitForFunction(() => document.querySelector("p").textContent === "Ready");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.keyboard.up("Alt");
+  assert.equal(await text.textContent(), "訳：Ready");
+  await page.keyboard.down("Alt");
+  await page.evaluate(() => document.dispatchEvent(new CompositionEvent("compositionstart")));
+  await page.keyboard.up("Alt");
+  for (const selector of ["input", "[contenteditable]"]) {
+    await page.locator(selector).focus();
+    await page.keyboard.press("Alt");
+    assert.equal(await text.textContent(), "訳：Ready");
+  }
+  await text.click();
+  await page.keyboard.down("Alt");
+  await page.waitForFunction(() => document.querySelector("p").textContent === "Ready");
+  await page.keyboard.press("j");
+  assert.equal(await text.textContent(), "訳：Ready");
+  await page.keyboard.up("Alt");
+  assert.equal(await page.evaluate(() => test.prefs.japanese), true);
+});
+
+test("popup saves independent tap, hold and timing settings immediately and resets them", async t => {
+  const html = readFileSync(join(extension, manifest.action.default_popup), "utf8");
+  const body = html.match(/<body>([\s\S]*)<\/body>/)[1];
+  const page = await load(t, body + '<p class="comment-body">Example</p>', { prefs: { page: false } });
+  await page.addScriptTag({ path: join(extension, "popup.js") });
+  await page.waitForFunction(() => test.badge === "✓");
+  await page.locator("#edit-keys").click();
+  assert.equal(await page.locator("#tap-key").inputValue(), "Alt");
+  assert.equal(await page.locator("#hold-delay").inputValue(), "350");
+  await page.selectOption("#tap-key", "KeyK");
+  await page.selectOption("#hold-key", "Shift");
+  await page.selectOption("#hold-delay", "200");
+  assert.deepEqual(await page.evaluate(() => [test.prefs.tapKey, test.prefs.holdKey, test.prefs.holdDelay]),
+    ["KeyK", "Shift", 200]);
+  await page.locator("#back").click();
+  assert.equal(await page.locator("#tap-label").innerText(), "K");
+  assert.equal(await page.locator("#hold-label").innerText(), "Shift");
+  const target = page.locator(".comment-body");
+  await target.click();
+  await page.keyboard.press("Alt");
+  await page.keyboard.press("Shift");
+  assert.equal(await target.textContent(), "Example");
+  await page.keyboard.press("k");
+  assert.equal(await target.textContent(), "訳：Example");
+  await page.keyboard.down("Shift");
+  await page.waitForFunction(() => document.querySelector(".comment-body").textContent === "Example");
+  await page.evaluate(() => chrome.storage.local.set({ holdKey: "off", tapKey: "off" }));
+  await page.keyboard.up("Shift");
+  await page.keyboard.press("k");
+  assert.equal(await target.textContent(), "訳：Example");
+  await page.click("#edit-keys");
+  await page.click("#reset-keys");
+  await page.click("#back");
+  assert.equal(await page.locator("#tap-label").innerText(), "Alt");
+  await target.click();
+  await page.keyboard.press("Alt");
+  assert.equal(await target.textContent(), "Example");
+  assert.deepEqual(await page.evaluate(() => test.calls), ["Example"]);
+});
+
+test("a hold does not change bilingual mode or trigger a tap away from any text", async t => {
+  const page = await load(t, "<p>First</p><p>Last</p>", {
+    prefs: { japanese: true, bilingual: true, holdDelay: 200 },
+  });
+  await page.waitForFunction(() => document.querySelectorAll("[data-ghjp-line]").length === 2);
+  await page.locator("p").first().hover();
+  await page.keyboard.down("Alt");
+  await page.waitForFunction(() => !document.querySelector("p:first-child [data-ghjp-line]"));
+  assert.equal(await page.locator("p").last().innerText(), "Last\n訳：Last");
+  await page.mouse.move(10, 600);
+  await page.keyboard.up("Alt");
+  assert.equal(await page.locator("[data-ghjp-line]").count(), 2);
+  await page.keyboard.press("Alt");
+  assert.equal(await page.locator("[data-ghjp-line]").count(), 0);
+  await page.keyboard.press("Alt");
+  assert.equal(await page.locator("[data-ghjp-line]").count(), 2);
 });
 
 test("bilingual rows and original copy retain inline code, links and the page's own nodes", async t => {
@@ -283,16 +471,16 @@ test("bilingual rows and original copy retain inline code, links and the page's 
 });
 
 test("user-defined terms are literal, case insensitive and limited to word boundaries", async t => {
-  const page = await load(t, '<div class="comment-body">Check C++ and Node.js before MERGE or merger</div>', {
-    prefs: { terms: "C++\nNode.js, merge", japanese: true },
+  const page = await load(t, '<div class="comment-body">Check C++ and My.Tool before MERGE or merger</div>', {
+    prefs: { terms: "C++\nMy.Tool, merge", japanese: true },
   });
   await page.waitForFunction(() => test.badge === "✓");
-  assert.deepEqual(await page.evaluate(() => test.calls), ["Check", "and", "before", "or merger"]);
+  assert.deepEqual(await page.evaluate(() => test.calls), ["Check {1} and {3} before {5} or merger"]);
   assert.equal(await page.locator(".comment-body").innerText(),
-    "訳：Check C++ 訳：and Node.js 訳：before MERGE 訳：or merger");
+    "訳：Check C++ and My.Tool before MERGE or merger");
   await page.evaluate(() => chrome.storage.local.set({ terms: "" }));
-  await page.waitForFunction(() => test.calls.length === 5);
-  assert.equal(await page.evaluate(() => test.calls.at(-1)), "Check C++ and Node.js before MERGE or merger");
+  await page.waitForFunction(() => test.calls.length === 2);
+  assert.equal(await page.evaluate(() => test.calls.at(-1)), "Check C++ and My.Tool before MERGE or merger");
 });
 
 test("explicit README opt-out and optional scopes continue to protect code and diffs", async t => {
@@ -303,7 +491,7 @@ test("explicit README opt-out and optional scopes continue to protect code and d
     <section id="release-1"><div class="markdown-body">Change log</div></section>
     <div data-testid="commit-row-item"><h4><a href="/a/b/commit/123">Fix bug</a></h4></div>
     <div class="blob-code"><span class="commit-message">do not translate</span></div>
-  `, { prefs: { japanese: true, readme: false } });
+  `, { prefs: { japanese: true, readme: false, releases: false, commits: false } });
   assert.equal(await page.evaluate(() => test.send("status").readmeDisabled), true);
   assert.equal(await page.evaluate(() => test.send("status").total), 0);
   await page.evaluate(() => chrome.storage.local.set({ readme: true, releases: true, commits: true }));
@@ -398,7 +586,7 @@ test("changing the source language selects the requested model and leaves Japane
 test("popup wires repository exclusion, pause, display and translation options", async t => {
   const html = readFileSync(join(multilingual, manifest.action.default_popup), "utf8");
   const body = html.match(/<body>([\s\S]*)<\/body>/)[1];
-  const page = await load(t, body + '<p itemprop="description">About this project</p>', {}, multilingual);
+  const page = await load(t, body + '<p itemprop="description">About this project</p>', { prefs: { page: false } }, multilingual);
   await page.addScriptTag({ path: join(multilingual, "popup.js") });
   await page.waitForFunction(() => document.querySelector("#repo").textContent === "fixture/repo");
   await page.locator("#repo-enabled").click();

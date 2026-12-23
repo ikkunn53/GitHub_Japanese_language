@@ -77,6 +77,42 @@ function openSettings(open) {
   $("h1").textContent = open ? "翻訳設定" : "GitHub 部分翻訳";
 }
 
+function showShortcuts() {
+  for (const [id, key] of [["tap", prefs.tapKey], ["hold", prefs.holdKey]]) {
+    const select = $("#" + id + "-key");
+    select.value = key;
+    $("#" + id + "-label").textContent = select.selectedOptions[0]?.textContent ?? "オフ";
+  }
+  $("#hold-delay").value = prefs.holdDelay;
+}
+
+function initShortcuts() {
+  const groups = [
+    ["修飾キー", [["Alt", "Alt"], ["Control", "Ctrl"], ["Shift", "Shift"]]],
+    ["英字", Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", letter => ["Key" + letter, letter])],
+    ["数字", Array.from("0123456789", digit => ["Digit" + digit, digit])],
+    ["ファンクションキー", Array.from({ length: 12 }, (_, i) => ["F" + (i + 1), "F" + (i + 1)])],
+  ];
+  for (const [selector, setting] of [["#tap-key", "tapKey"], ["#hold-key", "holdKey"]]) {
+    const select = $(selector);
+    select.add(new Option("オフ", "off"));
+    for (const [name, keys] of groups) {
+      const group = document.createElement("optgroup");
+      group.label = name;
+      for (const [value, label] of keys) group.append(new Option(label, value));
+      select.append(group);
+    }
+    select.onchange = () => chrome.storage.local.set({ [setting]: select.value });
+  }
+  $("#hold-delay").onchange = event => chrome.storage.local.set({ holdDelay: Number(event.target.value) });
+  $("#reset-keys").onclick = () => chrome.storage.local.set(shortcutDefaults);
+  $("#edit-keys").onclick = () => {
+    openSettings(true);
+    $("#tap-key").focus();
+  };
+  showShortcuts();
+}
+
 async function clearCache() {
   const ok = await chrome.runtime.sendMessage({ type: "cache-clear" }).catch(() => false);
   $("#cache-note").textContent = ok ? "保存済みの訳文を消去しました。" : "キャッシュを消去できませんでした。";
@@ -88,6 +124,7 @@ async function init() {
   prefs = await chrome.storage.local.get(defaults);
   if (!Object.hasOwn(languages, prefs.source)) prefs.source = "en";
   selectDisplay();
+  initShortcuts();
   for (const input of document.querySelectorAll("input[name]")) {
     input.checked = prefs[input.name];
     input.onchange = () => chrome.storage.local.set({ [input.name]: input.checked });
@@ -135,6 +172,7 @@ async function init() {
     for (const key of Object.keys(changes)) {
       if (Object.hasOwn(defaults, key)) prefs[key] = changes[key].newValue ?? defaults[key];
     }
+    if (Object.keys(changes).some(key => Object.hasOwn(shortcutDefaults, key))) showShortcuts();
     selectDisplay();
   });
   refresh();

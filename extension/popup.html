@@ -44,6 +44,11 @@
     </label>
     <h2>翻訳する範囲</h2>
     <label>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+      メニュー・ボタン・その他の文章
+      <input type="checkbox" role="switch" name="page" checked>
+    </label>
+    <label>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V5a2 2 0 0 1 2-2h12v14H7a2 2 0 0 0 0 4h12m-1-4v4M9 7h6m-6 4h4"/></svg>
       リポジトリの説明
       <input type="checkbox" role="switch" name="about" checked>
@@ -64,16 +69,35 @@
       <input type="checkbox" role="switch" name="comments" checked>
     </label>
     <button id="more">
-      翻訳範囲・言語・用語の設定
+      キー・翻訳範囲・言語・用語の設定
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
     </button>
-    <div class="shortcuts">
-      <span><kbd>Alt</kbd> + <kbd>J</kbd> 表示切替</span>
-      <span><kbd>Alt</kbd> 長押しで原文</span>
-    </div>
+    <button class="shortcuts" id="edit-keys" title="キー設定を開く">
+      <span><kbd id="tap-label">Alt</kbd> 短押しで全体切替</span>
+      <span><kbd id="hold-label">Alt</kbd> 長押しで一時表示</span>
+    </button>
   </main>
 
   <main id="preferences" hidden>
+    <section id="key-settings" aria-labelledby="key-heading">
+      <div class="key-header">
+        <h2 id="key-heading">キー設定</h2>
+        <button id="reset-keys">初期値に戻す</button>
+      </div>
+      <div class="key-fields">
+        <label>短押し（全体）<select id="tap-key"></select></label>
+        <label>長押し（段落）<select id="hold-key"></select></label>
+        <label>長押しの判定
+          <select id="hold-delay">
+            <option value="200">0.2 秒</option>
+            <option value="350">0.35 秒</option>
+            <option value="500">0.5 秒</option>
+            <option value="700">0.7 秒</option>
+          </select>
+        </label>
+      </div>
+      <p>長押し中はカーソル下の文章だけ切り替わります。</p>
+    </section>
     <label class="field">翻訳元
       <select id="source"></select>
     </label>
@@ -85,7 +109,7 @@
       <button id="save-terms" class="small">保存</button>
     </div>
     <textarea id="terms" spellcheck="false" rows="3" maxlength="2000" aria-describedby="term-note"></textarea>
-    <p id="term-note">改行またはカンマで区切って入力します。</p>
+    <p id="term-note">Issue・PR などは自動で保持。追加は改行で区切ります。</p>
     <label class="field">訳文キャッシュ
       <select id="cache">
         <option value="session">ブラウザ終了まで</option>

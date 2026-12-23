@@ -6,7 +6,7 @@ const browserWithModels = require("./worker-browser");
 test("packaged service worker pretranslates a README without a native translation API", { timeout: 60000 }, async t => {
   const { page, close } = await browserWithModels(resolve(__dirname, "../extension"), `
     <main>
-      <nav>README</nav>
+      <nav><a>Issues</a><a>Pull requests</a><a>Settings</a><button>New issue</button></nav>
       <article class="markdown-body entry-content" itemprop="text">
         <h2>How it works</h2>
         <p>Please fix this issue.</p>
@@ -19,13 +19,15 @@ test("packaged service worker pretranslates a README without a native translatio
   const before = await page.locator("main").innerHTML();
   await page.waitForFunction(() => test.badge === "✓");
   assert.equal(await page.locator("h2").innerText(), "How it works");
-  await page.evaluate(() => test.click("start"));
+  await page.keyboard.press("Alt");
+  assert.deepEqual(await page.locator("nav a").allTextContents(), ["Issues", "Pull requests", "設定"]);
+  assert.equal(await page.locator("nav button").innerText(), "新規 issue");
   assert.match(await page.locator("h2").innerText(), /仕組み|しくみ/);
-  assert.match(await page.locator("p").first().innerText(), /問題/);
+  assert.match(await page.locator("p").first().innerText(), /issue.*修正/);
   assert.deepEqual(await page.locator("code").allInnerTexts(), ["git status", "git add", "git"]);
-  await page.evaluate(() => test.click("stop"));
+  await page.keyboard.press("Alt");
   assert.equal(await page.locator("main").innerHTML(), before);
-  assert.equal(await page.evaluate(() => test.calls.length), 5);
+  assert.equal(await page.evaluate(() => test.calls.length), 7);
 });
 
 test("the separate multilingual build loads all additional models", { timeout: 60000 }, async t => {

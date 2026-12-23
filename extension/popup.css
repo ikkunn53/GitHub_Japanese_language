@@ -16,7 +16,7 @@ body {
   font: 14px/1.5 system-ui, "Yu Gothic UI", sans-serif;
 }
 header, .pair, .display, .summary, label, footer { display: flex; align-items: center; }
-header { gap: 10px; padding: 13px 20px; }
+header { gap: 10px; padding: 10px 20px; }
 h1, h2, p { margin: 0; }
 h1 { font-size: 17px; letter-spacing: -.3px; }
 .pair {
@@ -140,7 +140,7 @@ footer button[aria-pressed=true], .small, #back { color: var(--green); }
 .pair .settings-icon { width: 19px; height: 19px; margin-left: 7px; }
 #repo-row {
   height: auto;
-  padding: 8px 0;
+  padding: 6px 0;
   border-bottom: 1px solid var(--line);
 }
 #repo {
@@ -154,15 +154,17 @@ footer button[aria-pressed=true], .small, #back { color: var(--green); }
 #more {
   width: 100%;
   padding: 10px 11px;
-  margin: 4px 0 10px;
+  margin: 4px 0 6px;
   font-size: 13px;
   justify-content: space-between;
   background: var(--track);
   color: var(--green);
 }
 #more:hover, .small:hover, .pair:hover, footer button:hover { background: var(--pale); }
+#home label:not(#repo-row) { height: 34px; }
 .shortcuts, .field, .cache-row { justify-content: space-between; }
-.shortcuts { color: var(--muted); font-size: 12px; }
+.shortcuts { width: 100%; padding: 2px 0; color: var(--muted); font-size: 12px; font-weight: 400; }
+.shortcuts:hover kbd { background: var(--pale); }
 kbd {
   display: inline-block;
   min-width: 13px;
@@ -173,13 +175,15 @@ kbd {
   font: 600 11px/16px system-ui;
   padding: 0 3px;
 }
+#preferences { padding-bottom: 7px; }
+#preferences > h2 { margin-top: 6px; }
+#preferences > label:not(.field) { height: 32px; }
 #preferences .field {
-  height: 48px;
-  padding-top: 5px;
-  margin-top: 5px;
+  height: 40px;
+  padding-top: 3px;
+  margin-top: 4px;
   border-top: 1px solid var(--line);
 }
-#preferences .field:first-child { padding: 0; margin: 0; border: 0; }
 select, textarea {
   background: var(--surface);
   color: var(--ink);
@@ -190,5 +194,15 @@ select, textarea {
 }
 textarea { box-sizing: border-box; width: 100%; resize: vertical; max-height: 112px; }
 select { min-width: 166px; cursor: pointer; }
-#term-note { margin-bottom: 10px; }
-.cache-row { padding-top: 4px; }
+.key-header { display: flex; align-items: center; justify-content: space-between; }
+.key-header h2 { font-size: 14px; margin: 0; color: var(--ink); }
+#reset-keys { padding: 4px 0 4px 6px; color: var(--green); font-size: 12px; }
+.key-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 6px 0;
+}
+.key-fields label { flex-direction: column; align-items: stretch; gap: 4px; height: auto; border: 0; font-size: 12px; }
+.key-fields select { min-width: 0; width: 100%; }
+#term-note { margin-bottom: 4px; }
