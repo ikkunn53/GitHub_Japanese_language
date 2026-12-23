@@ -1,6 +1,5 @@
 (() => {
   let settings, session, repo, scanTimer, lastBadge;
-  const notice = createSetupNotice(() => session?.prepare(true));
   const display = createDisplay(() => {
     if (session) chrome.storage.local.set({ japanese: !settings.japanese });
   });
@@ -28,7 +27,7 @@
     const { state, total, done, failed } = status();
     let badge = "empty";
     if (state === "paused" || state === "excluded") badge = "paused";
-    else if (total && (failed || ["setup", "error", "unavailable"].includes(state))) badge = "attention";
+    else if (total && (failed || state === "error")) badge = "attention";
     else if (total) badge = done === total ? "ready" : "busy";
     if (lastBadge === badge) return;
     lastBadge = badge;
@@ -42,6 +41,10 @@
       return target.parentElement?.closest(allRoots);
     }
     if (change.type === "attributes") {
+      if (change.attributeName === "class") return target.matches("article, .markdown-body, #readme, p[class*=description]");
+      if (change.attributeName === "aria-current" || change.attributeName === "aria-selected") {
+        return target.matches('[data-telemetry-action^="repo.overview.view_"]');
+      }
       return change.attributeName === "data-testid" || target.closest(allRoots) || target.querySelector(allRoots);
     }
     if (target.closest("[data-ghjp-line]")) return false;
@@ -78,30 +81,32 @@
       return;
     }
     display.show(displayMode(settings));
-    session = createSession(settings, repo, display, notice, notify);
+    session = createSession(settings, repo, display, notify);
     observer.observe(document.documentElement, {
       subtree: true, childList: true, characterData: true,
-      attributes: true, attributeFilter: ["contenteditable", "translate", "data-testid"],
+      attributes: true, attributeFilter: [
+        "contenteditable", "translate", "data-testid", "class", "itemprop",
+        "aria-hidden", "aria-selected", "aria-current",
+      ],
     });
     session.scan();
   }
 
   chrome.runtime.onMessage.addListener(({ type }, sender, respond) => {
     if (type === "copy-original") display.copy();
-    else if (type === "show-setup") {
-      const { state, progress } = status();
-      notice(state, progress, true);
-    } else if (type === "retry") session?.retry();
+    else if (type === "retry") session?.retry();
     else if (type !== "status") return;
     respond(status());
   });
 
   chrome.storage.local.get(defaults).then(initial => {
     settings = initial;
+    if (!Object.hasOwn(languages, settings.source)) settings.source = "en";
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
       const keys = Object.keys(changes).filter(key => Object.hasOwn(defaults, key));
       for (const key of keys) settings[key] = changes[key].newValue ?? defaults[key];
+      if (!Object.hasOwn(languages, settings.source)) settings.source = "en";
       const repoChanged = changes.disabledRepos &&
         (changes.disabledRepos.oldValue ?? []).includes(repo) !== settings.disabledRepos.includes(repo);
       if (repoChanged || keys.some(key => ["paused", "source", "terms", "cache"].includes(key))) {
@@ -120,9 +125,6 @@
     });
     window.navigation?.addEventListener("currententrychange", scheduleScan);
     window.addEventListener("popstate", scheduleScan);
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && status().state === "setup") session?.prepare();
-    });
     restart();
   });
 })();

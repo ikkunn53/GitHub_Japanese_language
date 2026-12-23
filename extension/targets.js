@@ -5,7 +5,8 @@ const areas = {
   about: [
     '[itemprop="description"]',
     '[data-testid="repository-description"]',
-    '[class*="sidebarSection_"] > p[class*="description_"]',
+    '[class*="sidebarSection"] p[class*="description"]',
+    'main :is(aside, .Layout-sidebar, [data-component="SplitPageLayout.Pane"]) h2 + p',
     '.BorderGrid-cell > p.f4',
     '.repo-list-description',
   ],
@@ -24,9 +25,11 @@ const areas = {
     'a.markdown-title[href*="/discussions/"]',
   ],
   readme: [
-    "#readme .markdown-body",
-    '[data-testid="readme"] .markdown-body',
-    'article.markdown-body.entry-content[itemprop="text"]',
+    ':is(#readme, [data-testid="readme"]).markdown-body',
+    ':is(#readme, [data-testid="readme"]) .markdown-body',
+    'article.markdown-body.entry-content',
+    'article.markdown-body[itemprop="text"]',
+    'main article.markdown-body',
   ],
   releases: [
     'section[id^="release-"] .markdown-body',
@@ -70,11 +73,26 @@ const excluded = [
 
 const blockSelector = "p,li,dt,dd,h1,h2,h3,h4,h5,h6,th,td,div,blockquote,summary,section";
 
-function collectTargets(settings) {
+// README, Contributing and License can all use the same article element.
+function readmeRoots() {
+  const [, , , route] = location.pathname.split("/");
+  if (route === "blob" && !/\/readme(?:\.[^/]*)?\/?$/i.test(location.pathname)) return [];
+  if (route && !["blob", "tree"].includes(route)) return [];
+  // Some versions of the overview omit the active marker on the default tab.
+  const selected = document.querySelector(
+    '[data-telemetry-action^="repo.overview.view_"]:is([aria-current="page"], [aria-selected="true"])'
+  );
+  if (selected && selected.dataset.telemetryAction !== "repo.overview.view_readme") return [];
+  return document.querySelectorAll(areas.readme.join(","));
+}
+
+function collectTargets(settings, readmes = readmeRoots()) {
   const targets = new Map();
   for (const [name, selectors] of Object.entries(areas)) {
     if (!settings[name]) continue;
-    for (const root of document.querySelectorAll(selectors.join(","))) {
+    const roots = name === "readme" ? readmes : document.querySelectorAll(selectors.join(","));
+    for (const root of roots) {
+      if (name === "about" && root.closest(".markdown-body, .comment-body")) continue;
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let node; (node = walker.nextNode());) {
         if (!node.data.trim() || node.parentElement.closest(excluded)) continue;
@@ -117,13 +135,12 @@ function createTextRules(settings) {
     eligible(text) {
       return prose(text) && prose(text.replace(protectedText, " "));
     },
-    async translate(translator, text, signal) {
+    async translate(translatePart, text) {
       const parts = text.split(protectedText);
       for (let i = 0; i < parts.length; i += 2) {
         if (!prose(parts[i])) continue;
-        signal.throwIfAborted();
         const original = parts[i].trim();
-        const result = (await translator.translate(original, { signal })).trim();
+        const result = (await translatePart(original)).trim();
         if (!result) throw new Error("Empty translation");
         parts[i] = parts[i].replace(original, () => result);
       }
