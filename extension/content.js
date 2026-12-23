@@ -38,18 +38,24 @@
     const { target } = change;
     if (change.type === "characterData") {
       if (display.record(target)?.displayed === target.data) return false;
-      return target.parentElement?.closest(allRoots);
+      return settings.page ? !target.parentElement?.closest(excluded) : target.parentElement?.closest(allRoots);
     }
     if (change.type === "attributes") {
+      if (change.attributeName === "placeholder" || change.attributeName === "title") {
+        const attr = target.getAttributeNode(change.attributeName);
+        return settings.page && (!attr || display.record(attr)?.displayed !== attr.value);
+      }
       if (change.attributeName === "class") return target.matches("article, .markdown-body, #readme, p[class*=description]");
       if (change.attributeName === "aria-current" || change.attributeName === "aria-selected") {
         return target.matches('[data-telemetry-action^="repo.overview.view_"]');
       }
-      return change.attributeName === "data-testid" || target.closest(allRoots) || target.querySelector(allRoots);
+      return settings.page || change.attributeName === "data-testid" || target.closest(allRoots) || target.querySelector(allRoots);
     }
     if (target.closest("[data-ghjp-line]")) return false;
     const changed = [...change.addedNodes, ...change.removedNodes];
     if (changed.every(node => node.hasAttribute?.("data-ghjp-line"))) return false;
+    if (settings.page) return !target.closest(excluded) && changed.some(node =>
+      node.textContent?.trim() || node.matches?.(fieldHints) || node.querySelector?.(fieldHints));
     if (target.closest(allRoots)) return true;
     return changed.some(node => node.nodeType === Node.ELEMENT_NODE &&
       (node.matches(allRoots) || node.querySelector(allRoots)));
@@ -86,7 +92,7 @@
       subtree: true, childList: true, characterData: true,
       attributes: true, attributeFilter: [
         "contenteditable", "translate", "data-testid", "class", "itemprop",
-        "aria-hidden", "aria-selected", "aria-current",
+        "aria-hidden", "aria-selected", "aria-current", "hidden", "role", "placeholder", "title",
       ],
     });
     session.scan();
@@ -101,11 +107,13 @@
 
   chrome.storage.local.get(defaults).then(initial => {
     settings = initial;
+    display.configureShortcuts(settings);
     if (!Object.hasOwn(languages, settings.source)) settings.source = "en";
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
       const keys = Object.keys(changes).filter(key => Object.hasOwn(defaults, key));
       for (const key of keys) settings[key] = changes[key].newValue ?? defaults[key];
+      if (keys.some(key => Object.hasOwn(shortcutDefaults, key))) display.configureShortcuts(settings);
       if (!Object.hasOwn(languages, settings.source)) settings.source = "en";
       const repoChanged = changes.disabledRepos &&
         (changes.disabledRepos.oldValue ?? []).includes(repo) !== settings.disabledRepos.includes(repo);
@@ -115,7 +123,7 @@
       }
       if (!session) return;
       if (changes.japanese || changes.bilingual) display.show(displayMode(settings));
-      if (keys.some(key => key in areas)) scheduleScan();
+      if (changes.page || keys.some(key => key in areas)) scheduleScan();
     });
 
     document.addEventListener("turbo:before-cache", () => display.show("original"));

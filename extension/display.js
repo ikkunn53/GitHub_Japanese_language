@@ -5,7 +5,11 @@ function createDisplay(toggleLanguage) {
   let records = new Map();
   let rows = new Map();
   let hovered, contextBlock, peeking, toast;
-  let altHeld = false;
+  const shortcuts = createShortcuts(() => rows.size > 0, toggleLanguage, active => {
+    if (!active) return peek(null);
+    if (!hovered?.isConnected) hovered = Array.from(document.querySelectorAll(":hover")).at(-1);
+    peek(rowAt(hovered)?.block);
+  });
 
   function rowAt(element) {
     for (let current = element; current; current = current.parentElement) {
@@ -38,16 +42,21 @@ function createDisplay(toggleLanguage) {
 
   function paint(row) {
     const { block, items } = row;
-    const view = block === peeking || !block.isConnected ? "original" : mode;
+    const previewMode = mode === "original" ? "japanese" : "original";
+    const view = !block.isConnected ? "original" : block === peeking ? previewMode : mode;
     for (const record of items) {
       const { node, original, displayed } = record;
       // Do not overwrite updates made by GitHub between the scan and completion.
-      if (node.data !== displayed) continue;
-      const next = view === "japanese" ? record.translation ?? original : original;
-      if (next !== displayed) node.data = next;
+      if (node.nodeValue !== displayed) continue;
+      let next = view === "japanese" ? record.translation ?? original : original;
+      if (view === "bilingual" && node.nodeType === Node.ATTRIBUTE_NODE &&
+          record.translation && record.translation !== original) {
+        next = original + " / " + record.translation;
+      }
+      if (next !== displayed) node.nodeValue = next;
       record.displayed = next;
     }
-    if (view !== "bilingual" || !items.some(item => item.translation)) {
+    if (view !== "bilingual" || !items.some(item => item.node.nodeType === Node.TEXT_NODE && item.translation)) {
       row.line?.remove();
       return;
     }
@@ -69,8 +78,8 @@ function createDisplay(toggleLanguage) {
   }
 
   function show(nextMode) {
+    shortcuts.cancel();
     mode = nextMode;
-    altHeld = false;
     peeking = null;
     for (const row of rows.values()) paint(row);
   }
@@ -86,12 +95,13 @@ function createDisplay(toggleLanguage) {
       if (!nextRows.has(block)) row.line?.remove();
     }
     for (const [node, record] of records) {
-      if (!next.has(node) && node.data === record.displayed && node.data !== record.original) {
-        node.data = record.original;
+      if (!next.has(node) && node.nodeValue === record.displayed && node.nodeValue !== record.original) {
+        node.nodeValue = record.original;
       }
     }
     rows = nextRows;
     records = next;
+    if (!rows.size) shortcuts.cancel();
     if (!hovered?.isConnected) hovered = null;
     if (!rows.has(contextBlock)) contextBlock = null;
     if (!rows.has(peeking)) peeking = null;
@@ -106,13 +116,13 @@ function createDisplay(toggleLanguage) {
     if (rows.has(block)) paint(rows.get(block));
   }
 
-  function editing(target) {
-    return target.isContentEditable || target.closest?.("textarea,input,select,[role=textbox]");
-  }
-
   document.addEventListener("pointerover", event => {
     hovered = event.target;
-    if (altHeld) peek(rowAt(hovered)?.block);
+  }, true);
+  // Changing the language can move a block under a stationary pointer.
+  // Follow deliberate pointer movement, not layout-induced pointerover events.
+  document.addEventListener("pointermove", event => {
+    if (shortcuts.holding) peek(rowAt(event.target)?.block);
   }, true);
   document.addEventListener("pointerout", event => {
     if (!event.relatedTarget) {
@@ -120,27 +130,6 @@ function createDisplay(toggleLanguage) {
       peek(null);
     }
   }, true);
-  document.addEventListener("keydown", event => {
-    if (event.repeat || event.isComposing || event.ctrlKey || event.metaKey ||
-        event.shiftKey || editing(event.target)) return;
-    if (event.altKey && event.code === "KeyJ") {
-      event.preventDefault();
-      altHeld = false;
-      peek(null);
-      toggleLanguage();
-    } else if (event.key === "Alt" && mode !== "original") {
-      altHeld = true;
-      peek(rowAt(hovered)?.block);
-    }
-  }, true);
-  function endPeek() {
-    altHeld = false;
-    peek(null);
-  }
-  document.addEventListener("keyup", event => {
-    if (event.key === "Alt") endPeek();
-  }, true);
-  window.addEventListener("blur", endPeek);
   document.addEventListener("contextmenu", event => {
     contextBlock = editing(event.target) ? null : rowAt(event.target)?.block;
   }, true);
@@ -157,7 +146,7 @@ function createDisplay(toggleLanguage) {
   }
 
   return {
-    replace, show,
+    replace, show, configureShortcuts: shortcuts.configure,
     record: node => records.get(node),
     update(group) {
       const affected = new Set(group.records.map(record => record.block));
