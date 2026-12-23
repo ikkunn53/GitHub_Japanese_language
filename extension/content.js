@@ -91,7 +91,7 @@
     observer.observe(document.documentElement, {
       subtree: true, childList: true, characterData: true,
       attributes: true, attributeFilter: [
-        "contenteditable", "translate", "data-testid", "class", "itemprop",
+        "contenteditable", "translate", "data-testid", "class", "itemprop", "href", "alt",
         "aria-hidden", "aria-selected", "aria-current", "hidden", "role", "placeholder", "title",
       ],
     });

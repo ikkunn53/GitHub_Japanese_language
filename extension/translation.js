@@ -32,7 +32,7 @@ function createSession(settings, repo, display, notify) {
   const rules = createTextRules(settings);
   const sourceLanguage = settings.source;
   const policy = settings.cache;
-  const scope = ["bergamot-2", repo || location.pathname, sourceLanguage, settings.terms];
+  const scope = ["bergamot-3", repo || location.pathname, sourceLanguage, settings.terms];
   const groups = new Map();
   const pending = new Set();
   const controller = new AbortController();
@@ -125,7 +125,7 @@ function createSession(settings, repo, display, notify) {
 
     const readmes = readmeRoots();
     readmeDisabled = !settings.readme && readmes.length > 0;
-    for (const [node, block] of collectTargets(settings, readmes)) {
+    for (const [node, block] of collectTargets(settings, readmes, display.originalLabel)) {
       const old = display.record(node);
       const original = old?.displayed === node.nodeValue ? old.original : node.nodeValue;
       const source = original.trim();
