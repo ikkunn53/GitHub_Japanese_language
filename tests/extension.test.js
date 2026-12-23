@@ -28,7 +28,7 @@ async function load(t, html, options = {}) {
   await page.route("**/*", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html }));
   await page.goto("https://github.com/fixture/repo");
   await page.evaluate(installDoubles, options);
-  await page.addScriptTag({ path: join(extension, manifest.background.service_worker) });
+  await page.addScriptTag({ path: join(extension, "background.js") });
   await page.evaluate(() => chrome.runtime.onInstalled.fire());
   for (const file of manifest.content_scripts[0].js) {
     await page.addScriptTag({ path: join(extension, file) });
@@ -43,7 +43,7 @@ test("only GitHub pages get the context menu entries", async (t) => {
     ["start", ["https://github.com/*"]], ["stop", ["https://github.com/*"]],
     ["bilingual", ["https://github.com/*"]], ["copy", ["https://github.com/*"]],
   ]);
-  assert.equal(await page.evaluate(() => test.creates), 0);
+  assert.equal(await page.evaluate(() => test.calls.length), 0);
 });
 
 test("prepares each unique source before Start and switches both ways without new translations", async (t) => {
@@ -80,7 +80,7 @@ test("prepares each unique source before Start and switches both ways without ne
   assert.equal(await page.evaluate(() => test.calls.length), 8);
 });
 
-test("leaves UI, README, code, Japanese, references, editor and links intact", async (t) => {
+test("leaves UI, unrelated markdown, code, Japanese, references, editors and links intact", async (t) => {
   const page = await load(t, `
     <nav>Pull requests</nav><article class="markdown-body">Welcome to this repo</article>
     <div class="comment-body">
@@ -128,36 +128,71 @@ test("new comments prepare while stopped, obsolete results and off-scope nodes a
   assert.equal(await page.locator("h1").innerText(), "Final title");
 });
 
-test("first download requires a separate action and never runs from Start", async (t) => {
-  const page = await load(t, '<h1 class="js-issue-title">Update tests</h1>', { availability: "downloadable" });
-  await page.waitForFunction(() => test.send("status").state === "setup");
+test("README headings, prose and tables prepare by default without the browser Translator API", async t => {
+  const page = await load(t, `
+    <main>
+      <nav>
+        <a data-telemetry-action="repo.overview.view_readme">README</a>
+        <a data-telemetry-action="repo.overview.view_contributing">Contributing</a>
+      </nav>
+      <article class="markdown-body entry-content container-lg" itemprop="text">
+        <div class="markdown-heading"><h2>How it works</h2></div>
+        <p>Android phones and Apple’s devices share the arm64 architecture.</p>
+        <ul><li><strong>Real processes.</strong> <code>ikernel</code></li></ul>
+        <table><tr><th>Requirement</th><td>Free storage</td></tr></table>
+        <pre>example code</pre>
+      </article>
+    </main>`);
+  await page.waitForFunction(() => test.badge === "✓");
+  assert.equal(await page.evaluate(() => typeof Translator), "undefined");
+  assert.equal(await page.evaluate(() => test.calls.length), 5);
   await page.evaluate(() => test.click("start"));
-  assert.equal(await page.evaluate(() => test.creates), 0);
-  const notice = page.locator("aside");
-  const box = await notice.boundingBox();
-  await notice.click({ position: { x: 65, y: box.height - 30 } });
-  await page.waitForFunction(() => test.send("status").done === 1);
-  assert.equal(await page.locator("h1").textContent(), "訳：Update tests");
-  assert.equal(await notice.count(), 0);
+  assert.equal(await page.locator("h2").innerText(), "訳：How it works");
+  assert.equal(await page.locator("td").innerText(), "訳：Free storage");
+  assert.equal(await page.locator("code").innerText(), "ikernel");
+  assert.equal(await page.locator("pre").innerText(), "example code");
+  await page.locator("nav a").last().evaluate(a => a.setAttribute("aria-current", "page"));
+  await page.waitForFunction(() => test.send("status").total === 0);
+  assert.equal(await page.locator("h2").innerText(), "How it works");
+  await page.locator("nav a").last().evaluate(a => a.removeAttribute("aria-current"));
+  await page.waitForFunction(() => test.send("status").done === 5);
+  assert.equal(await page.locator("h2").innerText(), "訳：How it works");
 });
 
-test("unsupported Chrome leaves the original in place", async (t) => {
-  const page = await load(t, '<div class="comment-body">Untouched</div>', { availability: "unavailable" });
+test("a late README preview can be translated without translating other markdown files", async t => {
+  const page = await load(t, "<main><article>Quick start</article></main>", { prefs: { japanese: true } });
+  await page.evaluate(() => {
+    history.pushState({}, "", "/fixture/repo/blob/main/docs/README.md");
+    document.querySelector("article").classList.add("markdown-body");
+  });
+  await page.waitForFunction(() => test.badge === "✓");
+  assert.equal(await page.locator("article").innerText(), "訳：Quick start");
+  await page.evaluate(() => history.pushState({}, "", "/fixture/repo/blob/main/docs/guide.md"));
+  await page.waitForFunction(() => test.send("status").total === 0);
+  assert.equal(await page.locator("article").innerText(), "Quick start");
+});
+
+test("a missing model is reported separately from no targets and can be retried", async t => {
+  const page = await load(t, '<div class="comment-body">Untouched</div>', { engineError: true });
   await page.evaluate(() => test.click("start"));
-  await page.waitForFunction(() => test.send("status").state === "unavailable");
+  await page.waitForFunction(() => test.send("status").state === "error");
+  assert.equal(await page.evaluate(() => test.send("status").total), 1);
   assert.equal(await page.locator("div").textContent(), "Untouched");
+  await page.evaluate(() => { test.engineError = false; test.send("retry"); });
+  await page.waitForFunction(() => test.badge === "✓");
+  assert.equal(await page.locator("div").textContent(), "訳：Untouched");
 });
 
 test("a failed job keeps the original, continues with other jobs and can retry safely", async (t) => {
   const page = await load(t, "<main></main>", { prefs: { japanese: true } });
   await page.evaluate(() => {
     test.translate = async text => {
-      if (text === "Broken") throw Error("Translation failed");
+      if (text === "Broken") return "";
       return "訳：<b>Text only</b>";
     };
     document.querySelector("main").innerHTML = '<div class="comment-body"><p>Broken</p><p>Next</p></div>';
   });
-  await page.waitForFunction(() => test.send("status").failed === 1);
+  await page.waitForFunction(() => test.send("status").failed === 1 && test.send("status").done === 1);
   assert.deepEqual(await page.locator("p").allTextContents(), ["Broken", "訳：<b>Text only</b>"]);
   assert.equal(await page.locator("b").count(), 0);
   await page.evaluate(() => { test.translate = async () => "再試行"; test.send("retry"); });
@@ -259,7 +294,7 @@ test("user-defined terms are literal, case insensitive and limited to word bound
   assert.equal(await page.evaluate(() => test.calls.at(-1)), "Check C++ and Node.js before MERGE or merger");
 });
 
-test("new scopes are opt-in and continue to protect code and diffs", async t => {
+test("explicit README opt-out and optional scopes continue to protect code and diffs", async t => {
   const page = await load(t, `
     <article class="markdown-body entry-content" itemprop="text">
       <h1>Getting started</h1><pre>run this command</pre>
@@ -267,7 +302,8 @@ test("new scopes are opt-in and continue to protect code and diffs", async t => 
     <section id="release-1"><div class="markdown-body">Change log</div></section>
     <div data-testid="commit-row-item"><h4><a href="/a/b/commit/123">Fix bug</a></h4></div>
     <div class="blob-code"><span class="commit-message">do not translate</span></div>
-  `, { prefs: { japanese: true } });
+  `, { prefs: { japanese: true, readme: false } });
+  assert.equal(await page.evaluate(() => test.send("status").readmeDisabled), true);
   assert.equal(await page.evaluate(() => test.send("status").total), 0);
   await page.evaluate(() => chrome.storage.local.set({ readme: true, releases: true, commits: true }));
   await page.waitForFunction(() => test.send("status").done === 3);
@@ -285,10 +321,9 @@ test("revisits reuse a bounded session cache and explicit clear removes translat
   const session = await first.evaluate(() => test.session);
   assert.match(Object.keys(session)[0], /^translation:[0-9a-f]{64}$/);
   assert.deepEqual(await first.evaluate(() => test.prefs), {});
-  const second = await load(t, html, { prefs: { japanese: true }, availability: "unavailable", session });
+  const second = await load(t, html, { prefs: { japanese: true }, engineError: true, session });
   await second.waitForFunction(() => test.badge === "✓");
   assert.equal(await second.locator(".comment-body").textContent(), "訳：Cached message");
-  assert.equal(await second.evaluate(() => test.creates), 0);
   assert.deepEqual(await second.evaluate(() => test.calls), []);
   await second.evaluate(() => chrome.runtime.sendMessage({ type: "cache-clear" }));
   assert.deepEqual(await second.evaluate(() => test.session), {});
@@ -316,7 +351,7 @@ test("complete pause aborts work and ignores stale jobs, then resumes the previo
     document.body.insertAdjacentHTML("beforeend", '<p class="comment-body">While stopped</p>');
   });
   await page.waitForTimeout(140);
-  assert.equal(await page.evaluate(() => test.modelSignal.aborted), true);
+  assert.equal(await page.evaluate(() => test.send("status").state), "paused");
   assert.equal(await page.evaluate(() => test.badge), "OFF");
   assert.deepEqual(await page.locator(".comment-body").allTextContents(), ["Ready", "Slow job", "While stopped"]);
   assert.deepEqual(await page.evaluate(() => test.calls), ["Ready", "Slow job"]);
@@ -333,7 +368,7 @@ test("excluded repo stays untouched across history changes and cache entries are
     prefs: { japanese: true, disabledRepos: ["fixture/repo"] },
   });
   assert.equal(await page.evaluate(() => test.send("status").state), "excluded");
-  assert.equal(await page.evaluate(() => test.creates), 0);
+  assert.equal(await page.evaluate(() => test.calls.length), 0);
   await page.evaluate(() => history.pushState({}, "", "/fixture/other/issues/7"));
   await page.waitForFunction(() => test.send("status").done === 1);
   assert.equal(await page.locator(".comment-body").textContent(), "訳：Same text");
@@ -345,7 +380,7 @@ test("excluded repo stays untouched across history changes and cache entries are
   assert.deepEqual(await page.evaluate(() => test.calls), ["Same text", "Same text"]);
 });
 
-test("changing the source language rebuilds the model and leaves Japanese text alone", async t => {
+test("changing the source language selects the requested model and leaves Japanese text alone", async t => {
   const page = await load(t, `
     <div class="comment-body"><p>修复错误</p><p>오류 수정</p><p>問題を修正</p></div>
   `, { prefs: { japanese: true, source: "zh", cache: "off" } });
@@ -375,16 +410,16 @@ test("popup wires repository exclusion, pause, display and translation options",
   await page.locator("#pause").click();
   assert.equal(await page.evaluate(() => test.send("status").state), "paused");
   await page.locator("#pause").click();
+  await page.locator("[name=readme]").click();
   await page.locator("#settings").click();
   await page.locator("#source").selectOption("fr");
   await page.locator("#terms").fill("GitHub, Codex");
   await page.locator("#save-terms").click();
-  await page.locator("[name=readme]").click();
   await page.locator("#cache").selectOption("off");
   await page.locator("#clear-cache").click();
   await page.waitForFunction(() => document.querySelector("#cache-note").textContent.includes("消去しました"));
   await page.locator("#back").click();
   assert.deepEqual(await page.evaluate(() => [test.prefs.source, test.prefs.terms, test.prefs.cache, test.prefs.readme]),
-    ["fr", "GitHub, Codex", "off", true]);
+    ["fr", "GitHub, Codex", "off", false]);
   assert.equal(await page.locator("#short-language").innerText(), "FR");
 });

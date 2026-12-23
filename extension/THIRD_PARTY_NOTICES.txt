@@ -1,0 +1,21 @@
+Offline translation uses Bergamot and Mozilla Firefox Translations models.
+The files below are distributed under the Mozilla Public License 2.0.
+The license and the upstream source references are included in vendor/.
+
+Bergamot Translator (Browser.mt), v0.4.5 revision 05a8778
+https://github.com/browsermt/bergamot-translator/tree/05a8778
+WebAssembly and JavaScript binaries from @anylang/bergamot-wasm 0.0.3.
+Build recipe and source for that distribution:
+https://github.com/translate-tools/core/tree/7eb3d76edeb17c46fc62e45c0c558525a23b9122/packages/bergamot-wasm
+See vendor/Bergamot.md and vendor/LICENSE.txt.
+
+Mozilla Firefox Translations models, distributed via @langle/mt-*.
+https://github.com/mozilla/translations
+https://github.com/stkhat/langle/tree/345e8a1cfed51e1d10874e393e064589b1b8a06d
+Model parts are reassembled byte-for-byte and renamed. Each installed model's
+source URL, provenance and license are in vendor/<language>/SOURCE.md and
+vendor/<language>/LICENSE.txt.
+
+Traditional-to-simplified conversion uses chinese-conv 4.1.1 and the Tong Wen
+dictionary. See vendor/chinese/LICENSE.txt and LICENSE-tongwen-dict.txt (MIT).
+https://github.com/aqzhyi/chinese-conv

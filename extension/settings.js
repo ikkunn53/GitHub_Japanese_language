@@ -5,7 +5,7 @@ const defaults = {
   about: true,
   titles: true,
   comments: true,
-  readme: false,
+  readme: true,
   releases: false,
   commits: false,
   paused: false,
@@ -25,6 +25,10 @@ const languages = {
   es: "スペイン語",
   pt: "ポルトガル語",
 };
+
+for (const code of Object.keys(languages)) {
+  if (!bundledSources.includes(code.split("-")[0])) delete languages[code];
+}
 
 function displayMode(settings) {
   if (!settings.japanese) return "original";

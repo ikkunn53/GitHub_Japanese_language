@@ -26,7 +26,7 @@ function show(title, hint, kind = "normal", count = "", fraction, action = "") {
   $("#action").hidden = !action;
 }
 
-function showStatus({ state, progress, total, done, failed, repo, disabled }) {
+function showStatus({ state, total, done, failed, repo, disabled, readmeDisabled }) {
   currentRepo = repo;
   $("#repo-row").hidden = !repo;
   $("#repo").textContent = repo || "";
@@ -39,21 +39,18 @@ function showStatus({ state, progress, total, done, failed, repo, disabled }) {
     show("翻訳を完全停止中", "全タブで先読みも停止しています。下の「翻訳を再開」で戻せます。", "neutral");
   } else if (state === "excluded") {
     show("このリポジトリでは無効です", "このページでは原文を表示し、先読みも行いません。", "neutral");
+  } else if (state === "error") {
+    show("翻訳を起動できませんでした", "ZIP の中身をすべて展開し、拡張機能と GitHub のタブを再読み込みしてください。起動には WebAssembly が必要です。", "warning", "", undefined, "再試行");
+  } else if (!total && readmeDisabled) {
+    show("README の翻訳はオフです", "下の「README」をオンにすると、本文を先読みします。", "neutral");
   } else if (!total) {
-    show("翻訳対象がありません", "このページには、選択した範囲に翻訳できる文章がありません。", "neutral");
-  } else if (state === "unavailable") {
-    show("端末内翻訳を利用できません", "この言語の対応状況、Chrome のバージョンと空き容量をご確認ください。", "warning");
-  } else if (state === "setup" || state === "error") {
-    const title = state === "setup" ? "初回の準備が必要です" : "準備に失敗しました";
-    show(title, "GitHub 画面の右下から Chrome の翻訳モデルを準備してください。", "warning", "", undefined, "準備画面を開く");
-  } else if (state === "loading") {
-    show("翻訳モデルを準備中…", "このタブを開いたままお待ちください。", "normal", progress ? progress + "%" : "", progress / 100);
+    show("翻訳対象がありません", "翻訳する範囲と翻訳元の言語を確認してください。", "neutral");
   } else if (done + failed < total) {
     show("日本語を準備中…", "原文の表示中も翻訳が進みます。", "normal", `${done} / ${total}`, done / total);
   } else if (failed) {
     show("一部を翻訳できませんでした", "翻訳できなかった箇所は原文を表示しています。", "warning", `${done} / ${total}`, undefined, "再試行");
   } else {
-    show("切り替え準備完了", "右クリックでも原文と日本語を切り替えられます。", "normal", `${done} / ${total}`);
+    show("切り替え準備完了", readmeDisabled ? "README の翻訳はオフです。" : "右クリックでも原文と日本語を切り替えられます。", "normal", `${done} / ${total}`);
   }
 }
 
@@ -66,14 +63,7 @@ async function refresh() {
     if (key === lastStatus) return;
     lastStatus = key;
     showStatus(status);
-    $("#action").onclick = async () => {
-      if (status.state === "ready") {
-        await chrome.tabs.sendMessage(tabId, { type: "retry" });
-      } else {
-        await chrome.tabs.sendMessage(tabId, { type: "show-setup" });
-        window.close();
-      }
-    };
+    $("#action").onclick = () => chrome.tabs.sendMessage(tabId, { type: "retry" });
   } catch {
     show("GitHub で使えます", "github.com を開いてください。インストール前から開いていたタブは再読み込みしてください。", "neutral");
   }
@@ -96,6 +86,7 @@ async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab.id;
   prefs = await chrome.storage.local.get(defaults);
+  if (!Object.hasOwn(languages, prefs.source)) prefs.source = "en";
   selectDisplay();
   for (const input of document.querySelectorAll("input[name]")) {
     input.checked = prefs[input.name];
@@ -123,6 +114,7 @@ async function init() {
     $("#source").add(new Option(label, code));
   }
   $("#source").value = prefs.source;
+  $("#source").disabled = Object.keys(languages).length === 1;
   $("#source").onchange = event => chrome.storage.local.set({ source: event.target.value });
   $("#terms").value = prefs.terms;
   $("#terms").oninput = () => { $("#save-terms").textContent = "保存"; };

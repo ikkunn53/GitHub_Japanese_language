@@ -4,17 +4,39 @@ async function translationKey(scope, text) {
   return Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
 }
 
-// A session belongs to one repository, source language and term list. Replacing
-// it aborts outstanding work, including model creation and pending translations.
-function createSession(settings, repo, display, notice, notify) {
+// Keep calls short enough for other tabs and the context menu to use the worker.
+async function translateLocally(source, text, signal) {
+  let result = "";
+  for (let start = 0; start < text.length;) {
+    signal.throwIfAborted();
+    let end = Math.min(start + 600, text.length);
+    if (end < text.length) {
+      const space = text.lastIndexOf(" ", end);
+      if (space > start + 300) end = space;
+      if (text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) end--;
+    }
+    const chunk = text.slice(start, end).trim();
+    start = end;
+    if (!chunk) continue;
+    const response = await chrome.runtime.sendMessage({ type: "translate", source, text: chunk })
+      .catch(() => null);
+    signal.throwIfAborted();
+    if (!response || response.error === "engine") throw new Error("engine");
+    if (!response.translated?.trim()) throw new Error("empty");
+    result += response.translated.trim();
+  }
+  return result;
+}
+
+function createSession(settings, repo, display, notify) {
   const rules = createTextRules(settings);
-  const pair = { sourceLanguage: settings.source, targetLanguage: "ja" };
+  const sourceLanguage = settings.source;
   const policy = settings.cache;
-  const scope = [repo || location.pathname, pair.sourceLanguage, settings.terms];
+  const scope = ["bergamot-1", repo || location.pathname, sourceLanguage, settings.terms];
   const groups = new Map();
   const pending = new Set();
-  let state = "idle", progress = 0;
-  let translator, controller, timer;
+  const controller = new AbortController();
+  let engineFailed = false, readmeDisabled = false;
   let stopped = false, working = false;
 
   function status() {
@@ -24,57 +46,8 @@ function createSession(settings, repo, display, notice, notify) {
       if (group.failed) failed++;
     }
     const total = groups.size;
-    return { state: total && done === total ? "ready" : state, progress, total, done, failed };
-  }
-
-  function setState(next) {
-    if (stopped) return;
-    state = next;
-    notice(state, progress);
-    notify();
-  }
-
-  async function prepare(fromClick = false) {
-    if (stopped || translator || state === "loading" || state === "checking") return;
-    if (!globalThis.Translator) return setState("unavailable");
-    controller = new AbortController();
-    function resetTimeout() {
-      clearTimeout(timer);
-      timer = setTimeout(() => controller.abort(), 120_000);
-    }
-    try {
-      if (!fromClick) {
-        setState("checking");
-        const availability = await Translator.availability(pair);
-        if (stopped) return;
-        if (!pending.size) return setState("idle");
-        if (availability === "unavailable") return setState("unavailable");
-        if (availability !== "available") return setState("setup");
-      }
-      progress = 0;
-      setState(fromClick ? "loading" : "checking");
-      resetTimeout();
-      translator = await Translator.create({
-        ...pair,
-        signal: controller.signal,
-        monitor(monitor) {
-          monitor.addEventListener("downloadprogress", event => {
-            if (stopped || translator) return;
-            resetTimeout();
-            progress = Math.round(event.loaded * 100);
-            notice(state, progress);
-          });
-        },
-      });
-    } catch (error) {
-      setState(!fromClick && error.name === "NotAllowedError" ? "setup" : "error");
-      return;
-    } finally {
-      clearTimeout(timer);
-    }
-    if (stopped) return;
-    setState("ready");
-    run();
+    const state = engineFailed ? "error" : done + failed === total ? "ready" : "working";
+    return { state, total, done, failed, readmeDisabled };
   }
 
   function apply(group, result) {
@@ -86,11 +59,7 @@ function createSession(settings, repo, display, notice, notify) {
   }
 
   async function run() {
-    if (working || stopped || !pending.size) return;
-    if (!translator) {
-      if (state === "idle") prepare();
-      return;
-    }
+    if (working || stopped || engineFailed || !pending.size) return;
 
     working = true;
     const writes = [];
@@ -104,9 +73,15 @@ function createSession(settings, repo, display, notice, notify) {
       pending.delete(group);
       let result;
       try {
-        result = await rules.translate(translator, group.source, controller.signal);
-      } catch {
+        result = await rules.translate(text => translateLocally(sourceLanguage, text, controller.signal), group.source);
+      } catch (error) {
+        if (stopped) return;
+        if (groups.get(group.source) !== group) continue;
         group.failed = true;
+        if (error.message === "engine") {
+          engineFailed = true;
+          break;
+        }
         continue;
       }
       if (stopped) return;
@@ -148,7 +123,9 @@ function createSession(settings, repo, display, notice, notify) {
     const fresh = [];
     for (const group of groups.values()) group.records = [];
 
-    for (const [node, block] of collectTargets(settings)) {
+    const readmes = readmeRoots();
+    readmeDisabled = !settings.readme && readmes.length > 0;
+    for (const [node, block] of collectTargets(settings, readmes)) {
       const old = display.record(node);
       const original = old?.displayed === node.data ? old.original : node.data;
       const source = original.trim();
@@ -170,15 +147,16 @@ function createSession(settings, repo, display, notice, notify) {
       pending.delete(group);
       groups.delete(key);
     }
+    if (!groups.size) engineFailed = false;
     display.replace(next);
-    if (!pending.size && ["setup", "error"].includes(state)) setState("idle");
     notify();
     if (fresh.length) enqueue(fresh);
   }
 
   return {
-    scan, prepare, status,
+    scan, status,
     retry() {
+      engineFailed = false;
       for (const group of groups.values()) {
         if (!group.failed) continue;
         group.failed = false;
@@ -188,11 +166,9 @@ function createSession(settings, repo, display, notice, notify) {
     },
     stop() {
       stopped = true;
-      clearTimeout(timer);
-      controller?.abort();
+      controller.abort();
       pending.clear();
       groups.clear();
-      notice("idle");
       display.replace(new Map());
     },
   };

@@ -1,6 +1,6 @@
 // Test doubles for Chrome-only APIs. The content scripts, DOM, observers and
 // event listeners are real. No network, model download or GitHub account needed.
-function installDoubles({ availability = "available", prefs = {}, session = {} } = {}) {
+function installDoubles({ engineError = false, prefs = {}, session = {} } = {}) {
   function event() {
     const listeners = [];
     return {
@@ -32,7 +32,7 @@ function installDoubles({ availability = "available", prefs = {}, session = {} }
   }
 
   window.test = {
-    prefs, session, menus: [], calls: [], creates: 0, availability,
+    prefs, session, menus: [], calls: [], engineError,
     click: (menuItemId) => chrome.contextMenus.onClicked.fire({ menuItemId }, { id: 1 }),
     send(type) {
       let result;
@@ -46,7 +46,13 @@ function installDoubles({ availability = "available", prefs = {}, session = {} }
     runtime: {
       onInstalled: event(),
       onMessage: event(),
-      sendMessage(message) {
+      async sendMessage(message) {
+        if (message.type === "translate") {
+          test.pair = [message.source, "ja"];
+          test.calls.push(message.text);
+          if (test.engineError) return { error: "engine" };
+          return { translated: await test.translate(message.text, message.source) };
+        }
         return new Promise(resolve => {
           if (!chrome.runtime.onMessage.fire(message, { tab: { id: 1 } }, resolve)) resolve();
         });
@@ -75,20 +81,8 @@ function installDoubles({ availability = "available", prefs = {}, session = {} }
   Object.defineProperty(navigator, "clipboard", {
     value: { async writeText(text) { test.copied = text; } },
   });
-  window.Translator = {
-    availability: async () => test.availability,
-    async create(options) {
-      test.creates++;
-      test.pair = [options.sourceLanguage, options.targetLanguage];
-      test.modelSignal = options.signal;
-      return {
-        async translate(text) {
-          test.calls.push(text);
-          return test.translate(text);
-        },
-      };
-    },
-  };
+  // Simulate browsers that do not expose the native browser translation API.
+  Object.defineProperty(window, "Translator", { value: undefined });
 }
 
 module.exports = installDoubles;
