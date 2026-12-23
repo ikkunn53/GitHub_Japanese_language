@@ -17,14 +17,15 @@ function createDisplay(toggleLanguage) {
     }
   }
 
-  function readBlock(block, japanese) {
+  function readBlock(block, japanese, includeNested = false) {
     const parts = [];
+    // A repository link can use an aria-hidden slash between its two names.
+    const skip = (includeNested ? "" : blockSelector + ",[aria-hidden=true],") +
+      "pre,ul,ol,table,script,style,button,textarea,svg,[hidden],.sr-only,[data-ghjp-line]";
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         if (node.nodeType === Node.TEXT_NODE || node.tagName === "BR") return NodeFilter.FILTER_ACCEPT;
-        if (node.matches(blockSelector + ",pre,ul,ol,table,script,style,button,textarea,svg,[hidden],[aria-hidden=true],.sr-only,[data-ghjp-line]")) {
-          return NodeFilter.FILTER_REJECT;
-        }
+        if (node.matches(skip)) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_SKIP;
       },
     });
@@ -148,6 +149,8 @@ function createDisplay(toggleLanguage) {
   return {
     replace, show, configureShortcuts: shortcuts.configure,
     record: node => records.get(node),
+    // A link destination or avatar can arrive after its label is translated.
+    originalLabel: element => readBlock(element, false, true),
     update(group) {
       const affected = new Set(group.records.map(record => record.block));
       for (const block of affected) {

@@ -70,6 +70,8 @@ const excluded = [
   ".monaco-editor", ".cm-editor", ".CodeMirror", ".ace_editor", ".react-code-text",
   "[data-code-marker]", '[data-testid="code-cell"]', '[class*="diff-text-inner"]',
   ".author", ".commit-author", ".vcard-names", ".LabelName", ".IssueLabel",
+  ".user-profile-mini-vcard strong", ".vcard-username", ".vcard-fullname",
+  '[data-testid="user-login"]', '[data-testid="user-name"]',
   '[class*="authorLoginLink"]', '[class*="AuthorName"]', '[data-testid="actor-link"]',
   '[data-testid="avatar-link"]', '[class*="Token-IssueLabel"]', '[class*="websiteLink"]',
   '[data-hovercard-type="user"]', '[data-hovercard-type="organization"]',
@@ -101,19 +103,52 @@ function readmeRoots() {
 
 // Plain profile, repository and file links often have no identifying class.
 // Keep their names intact while allowing labels such as "View all files".
-function isNameLink(link) {
+const siteRoutes = /^(about|contact|enterprise|search|sponsors|settings|marketplace|orgs|users|features|topics|explore|notifications|dashboard|projects|issues|pulls|security|pricing)$/i;
+
+function isNameLink(link, originalLabel) {
   if (link.tagName !== "A" || !link.hasAttribute("href")) return false;
   const path = link.pathname.split("/").filter(Boolean);
   if (!path.length) return false;
-  const label = link.textContent.trim();
-  if (path.length <= 2 && !/^(settings|marketplace|orgs|users|features|topics|explore|notifications|dashboard|projects|issues|pulls|security|pricing)$/i.test(path[0])) {
-    return label === path.at(-1) || label === path.join("/");
-  }
-  if (path[2] !== "blob" && path[2] !== "tree") return false;
-  try { return label === decodeURIComponent(path.at(-1)); } catch { return false; }
+  const identity = path.length <= 2 && !siteRoutes.test(path[0]);
+  const file = ["archive", "blob", "tree"].includes(path[2]) ||
+    (path[2] === "releases" && path[3] === "download");
+  const language = link.search.includes("language=") && new URLSearchParams(link.search).get("language");
+  if (!identity && !file && !language) return false;
+
+  // The Stars page splits "owner / " and "repository" across two text nodes.
+  // Normalize for comparison only, preserving GitHub's spelling and spacing.
+  const label = originalLabel(link).toLowerCase().replace(/\s*\/\s*/g, "/");
+  if (language && label === language.toLowerCase()) return true;
+  if (identity) return label === path.at(-1).toLowerCase() || label === path.join("/").toLowerCase();
+  if (!file) return false;
+  if (path[2] === "archive" && /^source code\s*\((?:zip|tar\.gz)\)$/.test(label)) return true;
+  try { return label === decodeURIComponent(path.at(-1)).toLowerCase(); } catch { return false; }
 }
 
-function collectTargets(settings, readmes = readmeRoots()) {
+// Account menus are inserted lazily. Identify the two-line name block by the
+// signed-in login or the avatar, without excluding the surrounding menu items.
+function accountFields(originalLabel) {
+  const fields = new Set();
+  const login = document.querySelector('meta[name="user-login"]')?.content.toLowerCase();
+  const menus = document.querySelectorAll('dialog, [role="dialog"], [role="menu"], [aria-label="User navigation"]');
+  for (const menu of menus) {
+    const names = new Set(login ? [login] : []);
+    for (const image of menu.querySelectorAll('img[alt^="@"]')) names.add(image.alt.slice(1).toLowerCase());
+    if (!names.size) continue;
+    for (const field of menu.querySelectorAll("strong, span, div, p")) {
+      if (field.firstElementChild && !field.firstElementChild.hasAttribute("data-ghjp-line")) continue;
+      if (!names.has(originalLabel(field).replace(/^@/, "").toLowerCase())) continue;
+      fields.add(field);
+      const pair = field.parentElement;
+      if (pair.childElementCount === 2 && !pair.querySelector("a, button, [role], input, img")) {
+        fields.add(pair);
+      }
+    }
+  }
+  return fields;
+}
+
+function collectTargets(settings, readmes, originalLabel) {
   const targets = new Map();
   const covered = new Set();
   for (const [name, selectors] of Object.entries(areas)) {
@@ -128,7 +163,7 @@ function collectTargets(settings, readmes = readmeRoots()) {
         if (!node.data.trim() || node.parentElement.closest(excluded)) continue;
         if (!settings.page && node.parentElement.closest("button")) continue;
         const link = node.parentElement.closest("a");
-        if (link && isNameLink(link)) continue;
+        if (link && isNameLink(link, originalLabel)) continue;
         // A single line in bilingual mode should include all inline links and code.
         const block = node.parentElement.closest(blockSelector);
         targets.set(node, block && root.contains(block) ? block : root);
@@ -139,17 +174,18 @@ function collectTargets(settings, readmes = readmeRoots()) {
 
   // Prune code, editors and entire named scopes (even disabled ones) before
   // walking the rest of GitHub, including dialogs and menus outside <main>.
+  const accounts = accountFields(originalLabel);
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
-      if (covered.has(node)) return NodeFilter.FILTER_REJECT;
+      if (covered.has(node) || accounts.has(node)) return NodeFilter.FILTER_REJECT;
       // Only static hints, never form values or editable contents. Attribute
       // nodes share the same nodeValue/restore logic as visible text nodes.
       if (node.matches(fieldHints) && !node.matches('[hidden],[aria-hidden=true],[translate=no],.notranslate')) {
         const attr = node.getAttributeNode(node.matches("input,textarea") ? "placeholder" : "title");
         if (attr?.value.trim()) targets.set(attr, node);
       }
-      if (node.matches(excluded) || isNameLink(node)) return NodeFilter.FILTER_REJECT;
+      if (node.matches(excluded) || isNameLink(node, originalLabel)) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_SKIP;
     },
   });
@@ -167,9 +203,12 @@ const references = [
   /\b[\w.+-]+@[\w.-]+\.[a-z]+/,              // Email
   /@[\w-]+(?:\/[\w-]+)?/,                    // User or team
   /(?:\b[\w.-]+\/[\w.-]+)?#\d+/,             // Issue or PR
-  /\b[0-9a-f]{7,40}\b/,                      // Commit
+  /\b(?:sha-?(?:1|224|256|384|512)|md5)(?::\s*[0-9a-f]+)?\b/,
+  /\b[0-9a-f]{7,128}\b/,                     // Commit or digest
+  /\b\d+(?:[.,]\d+)?\s*(?:[kmgtpe]i?b|bytes?)\b/,
   /\b[\w.-]+(?:\/[\w.-]+)+\b/,               // Path or repository
-  /\b[\w.-]+\.(?:js|ts|jsx|tsx|json|md|txt|yml|yaml|html|css|py|rs|go|sh|java|cpp|rb|toml|xml|lock)\b/,
+  /\b[\w.-]+\.(?:js|ts|jsx|tsx|json|md|txt|yml|yaml|html|css|py|rs|go|sh|java|cpp|rb|toml|xml|lock|apk|aab|exe|msi|dmg|pkg|deb|rpm|appimage|zip|tar|gz|xz|bz2|tgz|7z|jar|wasm)\b/,
+  /\b[a-z][\w-]*[\d_][\w-]*\b/,             // Handles and identifiers, e.g. octocat42
 ];
 
 const technicalTerms = /\b(?:issues?|pull\s+requests?|PRs?|GitHub(?: Actions)?|Git|forks?|commits|branches|rebase|diffs?|README|APIs?|SSH|HTTPS?|CI\/CD|Copilot|Codespaces)\b/;

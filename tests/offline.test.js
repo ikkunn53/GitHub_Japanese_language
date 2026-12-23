@@ -30,6 +30,18 @@ test("packaged service worker pretranslates a README without a native translatio
   assert.equal(await page.evaluate(() => test.calls.length), 7);
 });
 
+test("the packaged worker uses GitHub terminology on the Stars tab", async t => {
+  const { page, close } = await browserWithModels(resolve(__dirname, "../extension"),
+    '<input placeholder="Search stars"><button>Sort by: Recently starred</button><button>Starred</button>' +
+    '<a href="/owner?tab=following">following</a><h2>Achievements</h2>');
+  t.after(close);
+  await page.waitForFunction(() => test.badge === "✓");
+  await page.keyboard.press("Alt");
+  assert.equal(await page.locator("input").getAttribute("placeholder"), "スターを検索");
+  assert.deepEqual(await page.locator("button, a, h2").allTextContents(),
+    ["最近スターを付けた順", "スター済み", "フォロー中", "実績"]);
+});
+
 test("the separate multilingual build loads all additional models", { timeout: 60000 }, async t => {
   const { page, close } = await browserWithModels(resolve(__dirname, "../dist/multilingual"), "<main></main>");
   t.after(close);

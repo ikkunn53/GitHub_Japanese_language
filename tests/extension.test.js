@@ -144,6 +144,92 @@ test("whole-page mode prepares navigation, dialogs and general text but preserve
   assert.equal(await page.locator(".comment-body").innerText(), "訳：Visible comment");
 });
 
+test("starred repository links retain split owner and name nodes while descriptions and controls translate", async t => {
+  const page = await load(t, `
+    <main>
+      <h3><a href="/tiann/iDroid"><span class="text-normal">tiann / </span>iDroid</a></h3>
+      <p itemprop="description">Run the app on your phone.</p>
+      <h3><a href="/org/claw-code?tab=readme"><span>Org</span><span aria-hidden="true"> / </span><strong>Claw-Code</strong></a></h3>
+      <a role="menuitemradio" href="/user?tab=stars&amp;language=rust">Rust</a>
+      <a href="/tiann/iDroid">View project</a><button>Starred</button><a href="/about">About</a>
+      <div class="comment-body"><a href="/example/project">Example / Project</a></div>
+    </main>`);
+  const original = await page.locator("main").innerHTML();
+  const headings = await page.locator("h3").allTextContents();
+  await page.waitForFunction(() => test.badge === "✓");
+  await page.keyboard.press("Alt");
+  assert.deepEqual(await page.locator("h3").allTextContents(), headings);
+  assert.deepEqual(await page.locator("main > a").allTextContents(), ["Rust", "訳：View project", "訳：About"]);
+  assert.equal(await page.locator("p").innerText(), "訳：Run the app on your phone.");
+  assert.equal(await page.locator("button").innerText(), "訳：Starred");
+  assert.equal(await page.locator(".comment-body").innerText(), "Example / Project");
+  await page.evaluate(() => test.click("bilingual"));
+  assert.equal(await page.locator("h3 [data-ghjp-line],.comment-body [data-ghjp-line]").count(), 0);
+  await page.evaluate(() => test.click("stop"));
+  assert.equal(await page.locator("main").innerHTML(), original);
+  assert.deepEqual(await page.evaluate(() => test.calls), ["Run the app on your phone.", "View project", "Starred", "About"]);
+});
+
+test("release asset names and digests remain byte-for-byte intact, including in prose", async t => {
+  const digest = "sha256:" + "3990d036f47aebf5".repeat(4);
+  const page = await load(t, `
+    <section id="release-1">
+      <div class="markdown-body">Release notes</div>
+      <ul>
+        <li class="Box-row">
+          <a href="/org/app/releases/download/v1/iDroid-v0.12.0.apk"><span>iDroid-v0.12.0.apk</span></a>
+          <span class="Truncate-text">${digest}</span><span>36.4 MB</span>
+        </li>
+        <li><a href="/org/app/releases/download/v1/My%20Installer"><span>My Installer</span></a></li>
+        <li><a href="/org/app/archive/refs/tags/v1.zip"><span>Source code</span> (zip)</a>
+          <a href="/org/app/archive/refs/tags/v1.tar.gz"><span>Source code</span> (tar.gz)</a></li>
+      </ul>
+    </section>
+    <div class="comment-body">Verify iDroid-v0.12.0.apk against ${digest}.</div>
+    <a href="/org/app/releases/download/v1/client.zip">Download the app</a>`);
+  const assets = await page.locator("ul").innerHTML();
+  await page.waitForFunction(() => test.badge === "✓");
+  await page.evaluate(() => test.click("start"));
+  assert.equal(await page.locator("ul").innerHTML(), assets);
+  assert.equal(await page.locator(".markdown-body").innerText(), "訳：Release notes");
+  assert.equal(await page.locator(".comment-body").innerText(), "訳：Verify iDroid-v0.12.0.apk against " + digest + ".");
+  assert.deepEqual(await page.evaluate(() => test.calls.sort()),
+    ["Download the app", "Release notes", "Verify {1} against {3}."]);
+});
+
+test("opening the user menu keeps the login and display name without freezing nearby actions", async t => {
+  const page = await load(t, '<meta name="user-login" content="octocat"><main>Welcome</main>',
+    { prefs: { japanese: true } });
+  await page.waitForFunction(() => test.badge === "✓");
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML("beforeend", `
+      <div role="dialog" aria-label="User navigation">
+        <img class="avatar" alt="@octocat">
+        <div><strong>octocat</strong><span>Mona Lisa</span></div><button>Switch accounts</button>
+        <div><strong>octocat53</strong><span>OCTOCAT_53</span></div><a href="/octocat">Your profile</a>
+      </div>`);
+  });
+  await page.waitForFunction(() => document.querySelector("button")?.textContent === "訳：Switch accounts");
+  assert.deepEqual(await page.locator("strong,span").allTextContents(), ["octocat", "Mona Lisa", "octocat53", "OCTOCAT_53"]);
+  assert.equal(await page.locator("a").innerText(), "訳：Your profile");
+  assert.deepEqual(await page.evaluate(() => test.calls), ["Welcome", "Switch accounts", "Your profile"]);
+});
+
+test("late link destinations and avatars restore names even when Japanese is already showing", async t => {
+  const page = await load(t,
+    '<a><span>Owner / </span>Project</a><div role="menu"><img><div><strong>alice</strong><span>Alice Smith</span></div></div>',
+    { prefs: { japanese: true } });
+  await page.waitForFunction(() => test.badge === "✓");
+  assert.match(await page.locator("a").innerText(), /訳：/);
+  await page.evaluate(() => {
+    document.querySelector("a").href = "/owner/project";
+    document.querySelector("img").alt = "@alice";
+  });
+  await page.waitForFunction(() => test.send("status").total === 0);
+  assert.equal(await page.locator("a").innerText(), "Owner / Project");
+  assert.deepEqual(await page.locator("[role=menu] strong,[role=menu] span").allTextContents(), ["alice", "Alice Smith"]);
+});
+
 test("search hints and button tooltips switch without reading or overwriting drafts", async t => {
   const page = await load(t, `
     <input placeholder="Search" value="Private query">
