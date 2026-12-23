@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "130",
+  "name": "GitHub 部分翻訳",
+  "description": "リポジトリの説明、PR・Issue・Discussion のタイトルと会話を端末内で日本語に翻訳。右クリックで原文・日本語・併記を切り替えます。",
+  "version": "1.2.0",
+  "icons": {
+    "16": "extension/icons/16.png",
+    "32": "extension/icons/32.png",
+    "48": "extension/icons/48.png",
+    "128": "extension/icons/128.png"
+  },
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "clipboardWrite"
+  ],
+  "background": {
+    "service_worker": "extension/worker.js",
+    "type": "module"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self'"
+  },
+  "action": {
+    "default_title": "GitHub 部分翻訳",
+    "default_popup": "extension/popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://github.com/*"
+      ],
+      "js": [
+        "extension/vendor/sources.js",
+        "extension/settings.js",
+        "extension/targets.js",
+        "extension/display.js",
+        "extension/translation.js",
+        "extension/content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
